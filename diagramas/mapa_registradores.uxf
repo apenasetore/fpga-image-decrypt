@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<diagram program="umlet" version="15.1">
+  <zoom_level>10</zoom_level>
+
+  <element>
+    <id>UMLNote</id>
+    <coordinates>
+      <x>30</x>
+      <y>10</y>
+      <w>760</w>
+      <h>30</h>
+    </coordinates>
+    <panel_attributes>Mapa de Registradores do user_HW (slave Avalon-MM, todos de 32 bits)
+bg=light_gray</panel_attributes>
+    <additional_attributes/>
+  </element>
+
+  <element>
+    <id>UMLClass</id>
+    <coordinates>
+      <x>30</x>
+      <y>70</y>
+      <w>340</w>
+      <h>230</h>
+    </coordinates>
+    <panel_attributes>Registradores de ESCRITA (W)  &gt;= 2
+--
+offset 0x00  addr "000"  CIPHER_IN
+  palavra de 32 bits criptografada
+  (2 pixels RGB565 por palavra)
+--
+offset 0x04  addr "001"  KEY
+  chave de 32 bits da descriptografia
+--
+offset 0x08  addr "010"  CTRL
+  bit0 = start (processa)
+  bit1 = reset do bloco
+bg=orange</panel_attributes>
+    <additional_attributes/>
+  </element>
+
+  <element>
+    <id>UMLClass</id>
+    <coordinates>
+      <x>430</x>
+      <y>70</y>
+      <w>340</w>
+      <h>230</h>
+    </coordinates>
+    <panel_attributes>Registradores de LEITURA (R)  &gt;= 2
+--
+offset 0x0C  addr "011"  PLAIN_OUT
+  palavra de 32 bits descriptografada
+  resultado = CIPHER_IN XOR KEY
+--
+offset 0x10  addr "100"  STATUS
+  bit0 = done
+  bits restantes = contador de
+  palavras processadas
+bg=green</panel_attributes>
+    <additional_attributes/>
+  </element>
+
+  <element>
+    <id>UMLClass</id>
+    <coordinates>
+      <x>30</x>
+      <y>340</y>
+      <w>740</w>
+      <h>120</h>
+    </coordinates>
+    <panel_attributes>Algoritmo (combinacional + registrador de saida)
+--
+PLAIN_OUT = CIPHER_IN XOR KEY
+--
+- 1 palavra de 32 bits processada por ciclo de clock
+- chave pode ser rotacionada por palavra (chave efetiva &gt; 32 bits)
+- cumpre requisito: 3 reg. de escrita + 2 reg. de leitura, todos de 32 bits
+bg=yellow</panel_attributes>
+    <additional_attributes/>
+  </element>
+
+</diagram>
