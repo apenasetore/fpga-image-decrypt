@@ -1,0 +1,646 @@
+% =====================================================================
+% Relatorio Final - Projeto Final ELEW33 (Logica Reconfiguravel)
+% Descriptografador de Imagens em FPGA (DE2 / Cyclone II)
+%
+% Build:  pdflatex relatorio.tex  (rodar 2x)   ou   latexmk -pdf relatorio.tex
+% =====================================================================
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, fit, backgrounds}
+\usepackage[hidelinks]{hyperref}
+
+% ------------------- estilo dos trechos de codigo -------------------
+\definecolor{codegray}{RGB}{245,245,245}
+\definecolor{codeframe}{RGB}{180,180,180}
+\definecolor{commentgreen}{RGB}{0,110,0}
+\definecolor{kwblue}{RGB}{0,0,160}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{kwblue}\bfseries,
+  commentstyle=\color{commentgreen}\itshape,
+  backgroundcolor=\color{codegray},
+  frame=single,
+  rulecolor=\color{codeframe},
+  breaklines=true,
+  showstringspaces=false,
+  tabsize=4,
+  captionpos=b
+}
+
+\newcommand{\reg}[1]{\texttt{#1}}
+
+% ---------------------------------------------------------------------
+\title{\textbf{Descriptografador de Imagens em FPGA}\\
+  \large Projeto Final --- ELEW33 (Laboratório de Lógica Reconfigurável)\\
+  Placa Altera DE2 (Cyclone II)}
+\author{Etore Maloso Tronconi \and Gabriel Yudi Harada}
+\date{Julho de 2026 --- UTFPR}
+
+\begin{document}
+
+\maketitle
+
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{Objetivo do projeto}
+% =====================================================================
+
+O projeto implementa, na placa Altera DE2 (FPGA Cyclone II EP2C35F672C6), um
+sistema completo de \textbf{descriptografia de imagens em hardware com
+exibição em monitor VGA}. Um computador na mesma rede cifra uma imagem
+(320$\times$240 pixels, formato RGB565) e a envia por HTTP para a placa; um
+processador \emph{soft-core} Nios~II, rodando um servidor web sobre o sistema
+operacional MicroC/OS-II, recebe os dados pela interface Ethernet DM9000A e os
+encaminha, palavra a palavra, para um \textbf{componente de hardware
+customizado (\reg{user\_HW})} que executa a descriptografia (XOR de 32 bits).
+Os pixels resultantes são gravados em um \emph{framebuffer} na SRAM da placa e
+exibidos continuamente por um controlador VGA escrito em VHDL. O fluxo
+completo é:
+
+\begin{center}
+\small
+\begin{tabular}{c}
+PC (cifra a imagem: RGB565 + XOR) \\
+$\downarrow$ \quad \texttt{POST /decrypt} + header \texttt{X-Key} (HTTP/TCP/IP) \\
+Ethernet DM9000A $\rightarrow$ NicheStack $\rightarrow$ Nios~II (thread RX) \\
+$\downarrow$ \quad palavras de 32 bits (IOWR/IORD, barramento Avalon) \\
+\reg{user\_HW} (XOR em hardware) $\rightarrow$ \reg{pixel\_writer} \\
+$\downarrow$ \quad handshake \texttt{fb\_we/fb\_ack} \\
+\reg{sram\_arbiter} $\leftrightarrow$ SRAM 512\,KB (framebuffer 320$\times$240 RGB565) \\
+$\downarrow$ \quad slot de leitura (25\,M pixels/s) \\
+\reg{vga\_controller} (640$\times$480@60, escala 2$\times$) $\rightarrow$ DAC ADV7123 $\rightarrow$ Monitor VGA
+\end{tabular}
+\end{center}
+
+A validação é visual e imediata: com a chave correta a imagem original aparece
+no monitor; com uma chave errada aparece ruído colorido. A arquitetura geral
+do sistema é mostrada na Figura~\ref{fig:arquitetura}.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}[
+      font=\small,
+      box/.style={draw, rounded corners=2pt, fill=blue!8, minimum height=9mm,
+                  minimum width=24mm, align=center},
+      hw/.style={box, fill=green!12},
+      mem/.style={box, fill=orange!15},
+      flow/.style={-{Stealth[length=2.5mm]}, thick},
+      node distance=7mm and 9mm
+    ]
+    % linha de cima: PC -> rede -> CPU -> XOR
+    \node[box, fill=gray!12, text width=27mm] (pc)
+        {PC\\ \scriptsize encrypt\_image.py + curl};
+    \node[hw,  right=16mm of pc]      (enet) {DM9000A\\ \scriptsize Ethernet};
+    \node[box, right=of enet]         (nios) {Nios~II\\ \scriptsize uC/OS-II + NicheStack};
+    \node[hw,  right=of nios]         (xor)  {user\_HW\\ \scriptsize XOR 32 bits};
+    % linha de baixo: pixel_writer -> arbitro -> VGA -> monitor
+    \node[hw,  below=11mm of nios]    (pw)   {pixel\_writer};
+    \node[hw,  left=of pw]            (arb)  {sram\_arbiter};
+    \node[mem, below=of arb]          (sram) {SRAM 512\,KB\\ \scriptsize framebuffer 320$\times$240};
+    \node[hw,  left=of arb]           (vga)  {vga\_controller\\ \scriptsize 640$\times$480@60};
+    \node[box, fill=gray!12, left=16mm of vga, text width=22mm] (mon)
+        {Monitor VGA\\ \scriptsize DAC ADV7123};
+
+    \draw[flow] (pc)   -- node[above]{\scriptsize POST /decrypt} (enet);
+    \draw[flow] (enet) -- (nios);
+    \draw[flow, transform canvas={yshift=1.5mm}]  (nios) -- node[above]{\scriptsize IOWR} (xor);
+    \draw[flow, transform canvas={yshift=-1.5mm}] (xor)  -- node[below]{\scriptsize IORD} (nios);
+    \draw[flow] (nios) -- node[right]{\scriptsize pixels} (pw);
+    \draw[flow] (pw)   -- node[above]{\scriptsize fb\_we/ack} (arb);
+    \draw[flow, {Stealth[length=2.5mm]}-{Stealth[length=2.5mm]}] (arb) -- (sram);
+    \draw[flow] (arb)  -- node[above]{\scriptsize pixel} (vga);
+    \draw[flow] (vga)  -- (mon);
+
+    % contorno do FPGA
+    \begin{scope}[on background layer]
+      \node[draw=black!50, dashed, rounded corners=3pt, inner sep=3mm,
+            fit=(enet)(nios)(xor)(pw)(arb)(vga)(sram),
+            label={[black!60]above right:FPGA (DE2)}] {};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{Arquitetura do sistema: PC, rede, sistema Nios~II (Qsys) e
+  subsistema de vídeo em VHDL. O framebuffer fica na SRAM dedicada, fora do
+  caminho da SDRAM de código/dados.}
+  \label{fig:arquitetura}
+\end{figure}
+
+% =====================================================================
+\section{Interações com outros projetos}
+% =====================================================================
+
+O projeto foi construído de forma incremental sobre dois trabalhos anteriores:
+
+\begin{itemize}
+  \item \textbf{Laboratório 7 da disciplina} (web server + hardware
+  customizado): forneceu a estrutura base do sistema --- projeto Quartus
+  (\texttt{image\_decrypt.qpf}), sistema Qsys com Nios~II, SDRAM, timer e a
+  interface Ethernet, além do esqueleto do servidor HTTP em C com as threads
+  RX/TX. No Lab~7 o componente \reg{user\_HW} processava \emph{strings}
+  (incremento de caractere); neste projeto ele foi \textbf{completamente
+  reescrito} como descriptografador XOR de 32 bits, mantendo o nome da
+  entidade e a interface Avalon para não quebrar o fluxo Qsys/BSP.
+
+  \item \textbf{DE2-Ethernet} (exemplo público de Brent Erickson, incluído em
+  \texttt{code/DE2-Ethernet-master/} como referência): origem do IP
+  \reg{DM9000A\_IF} (interface Avalon para o chip Ethernet Davicom DM9000A),
+  do driver \texttt{dm9000a.c} e do padrão de integração com a pilha TCP/IP
+  NicheStack da Altera.
+\end{itemize}
+
+O que é \textbf{original deste projeto}: o componente \reg{user\_HW} (XOR), o
+componente Qsys \reg{pixel\_writer}, todo o subsistema de vídeo em VHDL
+(\reg{vga\_controller}, \reg{sram\_arbiter}, \reg{fb\_test\_writer} --- os IP
+cores de vídeo do University Program \emph{não} foram usados), as rotas HTTP
+\texttt{/decrypt} e \texttt{/decrypt\_echo} com recepção em \emph{streaming},
+e a ferramenta de cifragem \texttt{tools/encrypt\_image.py}.
+
+% =====================================================================
+\section{Arquitetura do sistema}
+% =====================================================================
+
+\subsection{Sistema Nios~II (Qsys)}
+
+O sistema gerado no Qsys (\texttt{nios\_system.qsys}) contém o processador e
+os periféricos da Tabela~\ref{tab:memmap}. Os dois componentes customizados
+(\reg{user\_HW\_0} e \reg{pixel\_writer\_0}) são \emph{slaves} Avalon-MM de 32
+bits descritos ao Qsys pelos arquivos \texttt{\_hw.tcl} correspondentes.
+
+\begin{table}[htb]
+  \centering
+  \caption{Mapa de memória do sistema Nios~II.}
+  \label{tab:memmap}
+  \small
+  \begin{tabular}{llll}
+    \toprule
+    \textbf{Componente} & \textbf{Função} & \textbf{Base} & \textbf{Obs.} \\
+    \midrule
+    \texttt{sdram\_0}          & SDRAM 8\,MB (código + dados)     & \texttt{0x0080\,0000} & \\
+    \texttt{onchip\_memory2\_0}& RAM on-chip 16\,KB               & \texttt{0x0180\,4000} & \\
+    \texttt{user\_HW\_0}       & \textbf{descriptografador XOR}   & \texttt{0x0180\,9000} & customizado \\
+    \texttt{timer\_0}          & timer do sistema (HAL/uC-OS)     & \texttt{0x0180\,9020} & IRQ 4 \\
+    \texttt{DM9000A\_IF\_0}    & interface Ethernet               & \texttt{0x0180\,9040} & IRQ 1 \\
+    \texttt{sysid\_qsys\_0}    & system ID                        & \texttt{0x0180\,9048} & \\
+    \texttt{jtag\_uart\_0}     & console (\texttt{nios2-terminal})& \texttt{0x0180\,9050} & IRQ 0 \\
+    \texttt{pixel\_writer\_0}  & \textbf{escritor de framebuffer} & \texttt{0x0180\,9060} & customizado \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Os endereços-base são \textbf{travados} no Qsys (sem \emph{Auto-Assign Base
+Addresses}): realocar bases regeneraria um \texttt{system.h} incompatível com
+o BSP existente.
+
+\subsection{Domínios de clock}
+
+O PLL (\texttt{altpll\_0}) gera, a partir dos 50\,MHz da placa:
+\texttt{c0} para a SDRAM (defasado, pino \texttt{DRAM\_CLK}) e \texttt{c1} =
+50\,MHz para \textbf{todo o resto do sistema} --- Nios~II, periféricos Avalon
+\emph{e} o subsistema de vídeo (o \texttt{c1} é exportado do Qsys para o
+top-level). O pixel clock de 25\,MHz do VGA não é um segundo domínio de
+clock: é um \emph{clock-enable} (\texttt{pix\_half}) dentro do domínio de
+50\,MHz --- cada pixel dura 2 ciclos. Assim, não há travessia de domínio de
+clock (CDC) em nenhum ponto do caminho Nios $\rightarrow$ pixel\_writer
+$\rightarrow$ árbitro $\rightarrow$ VGA, o que elimina uma classe inteira de
+bugs de sincronização.
+
+% =====================================================================
+\section{Módulos VHDL}
+% =====================================================================
+
+\subsection{Top-level: \texttt{image\_decrypt\_top.vhd}}
+
+Instancia o sistema Qsys (\texttt{nios\_system}) e os três módulos de vídeo,
+e faz as ligações com os pinos da placa (SDRAM, Ethernet, flash, SRAM, VGA,
+chaves e LEDs). Dois pontos merecem destaque:
+
+\begin{itemize}
+  \item \textbf{Mux da porta de escrita do framebuffer}: após o reset, o
+  \reg{fb\_test\_writer} é o dono da porta de escrita da SRAM e preenche um
+  padrão de teste; quando sinaliza \texttt{done}, a porta passa ao
+  \reg{pixel\_writer} (controlado pelo Nios). Isso dá um autoteste visual do
+  caminho SRAM$\to$VGA logo ao ligar, antes mesmo de o software rodar.
+  \item \textbf{Depuração}: \texttt{SW0} alterna entre barras de cores
+  internas e o conteúdo do framebuffer; \texttt{LEDG0} é um \emph{heartbeat},
+  \texttt{LEDG1/LEDG2} piscam com VSYNC/HSYNC.
+\end{itemize}
+
+\subsection{\texttt{user\_HW} --- descriptografador XOR (hardware customizado)}
+
+\emph{Slave} Avalon-MM de 32 bits com 4 registradores
+(Tabela~\ref{tab:userhw}), zero \emph{wait-state}. Arquivo:
+\texttt{code/ip/user\_hw/user\_hw.vhd}.
+
+\begin{table}[htb]
+  \centering
+  \caption{Mapa de registradores do \reg{user\_HW} (base \texttt{0x0180\,9000}).}
+  \label{tab:userhw}
+  \small
+  \begin{tabular}{llll}
+    \toprule
+    \textbf{Offset} & \textbf{Nome} & \textbf{Acesso} & \textbf{Função} \\
+    \midrule
+    \texttt{0x00} & \reg{DATA\_IN}  & W & palavra cifrada; a escrita dispara o XOR \\
+    \texttt{0x04} & \reg{KEY\_IN}   & W & chave de 32 bits (escrita 1$\times$ por imagem) \\
+    \texttt{0x08} & \reg{DATA\_OUT} & R & \reg{DATA\_IN} $\oplus$ \reg{KEY\_IN} (registrado) \\
+    \texttt{0x0C} & \reg{STATUS}    & R & bit 0 = READY \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+O núcleo resolve em 1 ciclo de clock:
+
+\begin{lstlisting}[language=VHDL,caption={Núcleo do \reg{user\_HW} (user\_hw.vhd).}]
+if start_calc = '1' then                  -- escrita em DATA_IN
+    reg_data_out <= reg_data_in xor reg_key_in;
+    reg_ready    <= '1';
+elsif (avs_s0_read = '1' and avs_s0_address = ADDR_DATA_OUT) then
+    reg_ready <= '0';                     -- leitura baixa o READY
+end if;
+\end{lstlisting}
+
+Como cada acesso \texttt{IOWR}/\texttt{IORD} do Nios~II leva vários ciclos, o
+resultado sempre está pronto quando o software lê \reg{DATA\_OUT} --- o flag
+READY não precisa ser consultado no caso do XOR. Ele existe para manter a
+interface no estilo \emph{pipeline}, prevendo a troca futura do algoritmo por
+um mais lento (Seção~\ref{sec:cripto}).
+
+\subsection{\texttt{pixel\_writer} --- escritor de framebuffer}
+
+\emph{Slave} Avalon-MM que converte escritas do Nios em transações no
+framebuffer (Tabela~\ref{tab:pixelwriter}). Arquivo:
+\texttt{code/ip/pixel\_writer/pixel\_writer.vhd}. O componente roda no clock
+\texttt{c1} (50\,MHz), o \emph{mesmo} do árbitro/VGA, e exporta um
+\emph{conduit} (\texttt{fb\_addr}, \texttt{fb\_data}, \texttt{fb\_we},
+\texttt{fb\_ack}) ligado ao \reg{sram\_arbiter} no top-level.
+
+\begin{table}[htb]
+  \centering
+  \caption{Mapa de registradores do \reg{pixel\_writer} (base \texttt{0x0180\,9060}).}
+  \label{tab:pixelwriter}
+  \small
+  \begin{tabular}{llll}
+    \toprule
+    \textbf{Offset} & \textbf{Nome} & \textbf{Acesso} & \textbf{Função} \\
+    \midrule
+    \texttt{0x00} & \reg{FB\_ADDR} & W/R & endereço inicial (0..76799); leitura p/ debug \\
+    \texttt{0x04} & \reg{FB\_DATA} & W & pixel RGB565 (16 LSB); \textbf{auto-incrementa} \reg{FB\_ADDR} \\
+    \texttt{0x08} & \reg{STATUS}   & R & bit 0 = busy (escrita ainda não aceita) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Graças ao auto-incremento, o software só programa \reg{FB\_ADDR} = 0 uma vez
+por imagem e depois escreve os 76\,800 pixels em sequência. O componente tem
+\emph{buffer} de uma escrita: se o Nios escrever \reg{FB\_DATA} antes de o
+árbitro aceitar a anterior (\texttt{fb\_ack}), o sinal \texttt{waitrequest}
+segura o barramento Avalon --- o \emph{backpressure} é resolvido em hardware,
+sem \emph{polling} no software.
+
+\subsection{\texttt{vga\_controller} --- VGA 640$\times$480@60}
+
+Controlador VGA escrito do zero (\texttt{code/vga/vga\_controller.vhd}), para
+o DAC ADV7123 da DE2. Timing padrão 640$\times$480@60: horizontal
+$640+16+96+48=800$ pixels, vertical $480+10+2+33=525$ linhas, HS/VS
+\textbf{ativos em nível baixo}, pixel clock de 25\,MHz (nominal 25.175 ---
+monitores aceitam). Particularidades:
+
+\begin{itemize}
+  \item \textbf{Escala 2$\times$}: o framebuffer é 320$\times$240; cada pixel
+  vira um bloco 2$\times$2 na tela de 640$\times$480. As coordenadas de busca
+  são simplesmente os contadores de tela deslocados 1 bit à direita.
+  \item \textbf{Pré-busca de 1 pixel (\emph{lookahead})}: o controlador expõe
+  \texttt{fetch\_x/fetch\_y} do \emph{próximo} pixel, dando ao árbitro um slot
+  inteiro para buscar o dado na SRAM antes de ele ser exibido.
+  \item \textbf{Convenções da DE2}: \texttt{VGA\_BLANK} é o BLANK\_N do
+  ADV7123 (ativo-baixo, `1' = área visível) e \texttt{VGA\_SYNC} é o SYNC\_N
+  (mantido em `0'). Errar essas polaridades resulta em tela preta ---
+  foi um dos riscos mapeados no planejamento e tratado desde o início.
+\end{itemize}
+
+\subsection{\texttt{sram\_arbiter} --- árbitro do framebuffer}
+
+A SRAM da DE2 (IS61LV25616: 256K$\times$16, assíncrona, 10\,ns) é
+\emph{single-port}, mas precisa atender dois clientes: a CPU escrevendo pixels
+e o VGA lendo 25\,M pixels/s. O árbitro
+(\texttt{code/vga/sram\_arbiter.vhd}) divide o período de cada pixel (40\,ns
+= 2 ciclos de 50\,MHz) em dois \emph{slots} de 20\,ns, demarcados por
+\texttt{pix\_half}: escrita da CPU na primeira metade, leitura do VGA na
+segunda. A leitura usa a pré-busca do controlador; a escrita usa o handshake
+\texttt{fb\_we/fb\_ack} (taxa máxima: 1 escrita por pixel, 25\,M/s --- muito
+acima do que o Nios consegue gerar).
+
+O detalhe mais delicado é o \textbf{pulso de escrita} da SRAM assíncrona: se
+\texttt{WE\_N} fosse combinacional, ele poderia estar ativo durante a troca de
+endereço e corromper células vizinhas (sintoma clássico: ``neve'' de pixels
+fixos na tela). A solução registra endereço/dado na borda que inicia o slot e
+só ativa \texttt{WE\_N} na segunda metade do slot, quando o endereço já está
+estável há $\sim$10\,ns:
+
+\begin{lstlisting}[language=VHDL,caption={Pulso seguro de WE\_N (sram\_arbiter.vhd).}]
+-- WE_N so na 2a metade do slot de escrita (CLOCK_50='0'),
+-- com endereco/dado ja estaveis ha ~10 ns
+SRAM_WE_N <= '0' when (pix_half = '0' and wr_pending = '1'
+                       and clk50 = '0')
+             else '1';
+\end{lstlisting}
+
+O endereço linear do framebuffer ($y \cdot 320 + x$) é calculado sem
+multiplicador, por somas de versões deslocadas
+($y \cdot 256 + y \cdot 64 + x$).
+
+\subsection{\texttt{fb\_test\_writer} --- autoteste do framebuffer}
+
+Máquina de estados (\texttt{code/vga/fb\_test\_writer.vhd}) que, após o
+reset, varre os 76\,800 endereços pela mesma interface
+\texttt{fb\_we/fb\_ack} do \reg{pixel\_writer} ($\sim$3\,ms) escrevendo um
+padrão de teste (gradiente vermelho em $x$, verde em $y$, xadrez azul
+32$\times$32). Ao terminar sinaliza \texttt{done} e cede a porta de escrita ao
+\reg{pixel\_writer}. Serve como autoteste permanente do caminho
+árbitro$\to$SRAM$\to$VGA, independente do software.
+
+% =====================================================================
+\section{Software (C) e interação com o sistema operacional}
+% =====================================================================
+
+O software do Nios~II (\texttt{code/software/lab7\_sw/}) roda sobre o RTOS
+\textbf{MicroC/OS-II} com a pilha TCP/IP \textbf{NicheStack} (InterNiche),
+ambos fornecidos pelo BSP da Altera. O driver Ethernet
+(\texttt{dm9000a.c/.h}) registra o DM9000A na NicheStack pelas macros
+\texttt{DM9000A\_INSTANCE/INIT}.
+
+\subsection{Threads e sincronização}
+
+\begin{table}[htb]
+  \centering
+  \caption{Threads do sistema (\texttt{web\_server.c/.h}).}
+  \label{tab:threads}
+  \small
+  \begin{tabular}{lll}
+    \toprule
+    \textbf{Thread} & \textbf{Prioridade} & \textbf{Função} \\
+    \midrule
+    \texttt{WSInitialTask} & 5 & inicializa NicheStack (\texttt{alt\_iniche\_init} + \\
+                           &   & \texttt{netmain}), espera a rede, cria RX/TX e se deleta \\
+    \texttt{RXTask}        & 4 & socket TCP porta 80; \texttt{accept}, parse HTTP, decrypt \\
+    \texttt{TXTask}        & 6 & monta e envia as respostas HTTP \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+A comunicação RX$\to$TX usa duas primitivas do uC/OS-II: um \emph{mailbox}
+(\texttt{tx\_mbox}, via \texttt{OSMboxPost/OSMboxPend}) carrega a mensagem com
+o descritor da conexão e o tipo de resposta; um semáforo (\texttt{ack\_sem},
+via \texttt{OSSemPost/OSSemPend}) faz a RXTask aguardar a TXTask concluir o
+envio antes de aceitar a próxima conexão --- evitando corrida sobre a estrutura
+de mensagem compartilhada.
+
+\subsection{Protocolo HTTP}
+
+A RXTask reconhece quatro requisições:
+
+\begin{itemize}
+  \item \texttt{OPTIONS} --- \emph{preflight} CORS: responde com
+  \texttt{Access-Control-Allow-Origin: *} e
+  \texttt{Access-Control-Allow-Headers: Content-Type, X-Key}, permitindo que
+  um cliente HTML aberto localmente no PC envie o POST.
+  \item \texttt{POST /decrypt} --- rota principal: valida
+  \texttt{Content-Length} $=153600$, lê a chave do header \texttt{X-Key}
+  (8 dígitos hex), programa \reg{KEY\_IN} e \reg{FB\_ADDR}=0 e descriptografa
+  em \emph{streaming} direto para o framebuffer. Responde \texttt{200 OK}.
+  \item \texttt{POST /decrypt\_echo} --- rota de teste: mesmo processamento,
+  mas o resultado vai para um buffer em SDRAM e é \emph{devolvido} ao cliente
+  (153\,600 bytes), permitindo validar servidor + XOR sem monitor VGA.
+  \item \texttt{GET} --- serve uma página HTML embutida com instruções.
+\end{itemize}
+
+Requisições inválidas (sem corpo, \texttt{Content-Length} errado) recebem
+\texttt{400 Bad Request}.
+
+\subsection{Recepção em streaming e acesso ao hardware}
+
+A imagem (150\,KB) não cabe confortavelmente em buffers de socket, então a
+descriptografia é feita em \emph{streaming}: cada \texttt{recv} entrega um
+pedaço do corpo, e os bytes são acumulados em palavras de 32 bits
+\emph{little-endian}. Como uma palavra pode cruzar a fronteira entre dois
+\texttt{recv}, um vetor \texttt{carry[4]} guarda os 0..3 bytes residuais entre
+chamadas. Cada palavra completa passa pelo hardware e vira dois pixels:
+
+\begin{lstlisting}[language=C,caption={Palavra 32 bits $\to$ XOR em hardware $\to$ 2 pixels (web\_server.c).}]
+unsigned int word  = (unsigned int)carry[0]
+                   | ((unsigned int)carry[1] << 8)
+                   | ((unsigned int)carry[2] << 16)
+                   | ((unsigned int)carry[3] << 24);
+unsigned int plain = userhw_xor(word);   /* XOR em hardware  */
+pw_put_pixel(plain & 0xFFFF);            /* pixel baixo (LE) */
+pw_put_pixel((plain >> 16) & 0xFFFF);
+\end{lstlisting}
+
+Todo o acesso ao hardware é feito por acessos diretos a registradores
+(\texttt{IOWR\_32DIRECT} e \texttt{IORD\_32DIRECT} sobre
+\texttt{USER\_HW\_0\_BASE} e \texttt{PIXEL\_WRITER\_0\_BASE} do
+\texttt{system.h}); não há interrupções nem
+DMA --- o \emph{backpressure} do \reg{pixel\_writer} via \texttt{waitrequest}
+torna o laço de escrita autossincronizado.
+
+% =====================================================================
+\section{Algoritmo de criptografia}
+\label{sec:cripto}
+% =====================================================================
+
+\textbf{Estado atual: XOR de 32 bits com chave fixa.} A imagem é tratada como
+uma sequência de 38\,400 palavras de 32 bits (2 pixels RGB565 por palavra);
+cada palavra é combinada com a chave $K$ por
+$\mathit{plain} = \mathit{cipher} \oplus K$. Como o XOR é simétrico, a mesma
+rotina cifra (no PC) e decifra (no FPGA). Equivalentemente, no nível de bytes
+a chave é aplicada de forma cíclica: $\mathit{buf}[i] \mathrel{\oplus}=
+K_{\mathrm{byte}}[i \bmod 4]$, com o byte 0 da stream correspondendo ao LSB
+da chave.
+
+\textbf{Coerência de endianness} é o ponto crítico do algoritmo: o script
+Python (ou um cliente JS) serializa os pixels RGB565 em \emph{little-endian};
+o firmware monta as palavras em little-endian
+(\texttt{carry[0]} $=$ LSB); o hardware faz o XOR palavra-a-palavra. As três
+camadas usam a mesma convenção, e a ferramenta
+\texttt{tools/encrypt\_image.py} (\texttt{--preview}/\texttt{--decrypt})
+permite validar a cadeia completa no PC, sem a placa. A chave
+\texttt{00000000} (XOR identidade) serve de teste de transporte puro.
+
+\textbf{Nota de evolução (algoritmo mais complexo).} A interface do
+\reg{user\_HW} foi desenhada como um contrato genérico de coprocessador:
+escreve-se \reg{KEY\_IN} e \reg{DATA\_IN}, lê-se \reg{DATA\_OUT}, e o flag
+READY no \reg{STATUS} indica resultado disponível. Para substituir o XOR por
+uma cifra mais complexa (por exemplo, várias rodadas de permutação/substituição
+ou um \emph{stream cipher}), basta:
+\begin{enumerate}
+  \item reescrever o miolo de \texttt{user\_hw.vhd} (mantendo entidade e mapa
+  de registradores); se o novo algoritmo levar $N>1$ ciclos, o software passa
+  a consultar o READY antes de ler \reg{DATA\_OUT} --- a rotina
+  \texttt{userhw\_xor()} em \texttt{web\_server.c} é o único ponto a alterar;
+  \item atualizar a cifragem correspondente em
+  \texttt{tools/encrypt\_image.py} (função única de transformação).
+\end{enumerate}
+Nada mais muda: Qsys, BSP, protocolo HTTP, pixel\_writer e vídeo permanecem
+intactos.
+
+% =====================================================================
+\section{Configuração de rede}
+\label{sec:rede}
+% =====================================================================
+
+\textbf{Estado atual: IP estático.} Em \texttt{web\_server.h},
+\texttt{USE\_STATIC\_IP = 1} fixa o endereço da placa em
+\texttt{192.168.50.50/24} (gateway \texttt{192.168.50.1}). Essa configuração
+permite testar com um cabo Ethernet direto entre PC e placa (o PC configura,
+por exemplo, \texttt{192.168.50.10/24}), sem depender de infraestrutura.
+O endereço MAC é gerado em tempo de execução com o OUI da Altera
+(\texttt{00:07:ED}) em \texttt{network\_utilities.c}.
+
+\textbf{Nota de evolução (DHCP com modem/roteador).} O suporte a DHCP já está
+presente: a NicheStack inclui o cliente DHCP e
+\texttt{network\_utilities.c} o utiliza sempre que
+\texttt{USE\_STATIC\_IP = 0}. A migração planejada --- conectar a placa a um
+modem/roteador com servidor DHCP ativo --- consiste em:
+\begin{enumerate}
+  \item definir \texttt{USE\_STATIC\_IP 0} em \texttt{web\_server.h} e
+  recompilar o aplicativo (\texttt{make} em \texttt{software/lab7\_sw});
+  \item conectar a placa ao roteador; o IP concedido é impresso no
+  \texttt{nios2-terminal} na inicialização (a \texttt{WSInitialTask} já
+  imprime o endereço obtido);
+  \item usar esse IP nos comandos \texttt{curl}/cliente.
+\end{enumerate}
+Nenhuma alteração de hardware ou de BSP é necessária. Um cuidado prático
+observado nos testes: o DM9000A precisa de tempo para negociar o \emph{link}
+Ethernet antes de o cliente DHCP transmitir o \emph{discover}; a
+inicialização deve aguardar o link ficar ativo (bit de status do PHY) antes de
+liberar a pilha, sob pena de o DHCP esgotar as tentativas sem resposta.
+
+% =====================================================================
+\section{Detalhes de implementação}
+% =====================================================================
+
+\begin{itemize}
+  \item \textbf{Framebuffer na SRAM (não na SDRAM).} A SDRAM é ocupada por
+  código e dados do Nios; colocar o vídeo nela exigiria arbitragem complexa e
+  disputaria banda com a CPU. A SRAM de 512\,KB fica dedicada ao vídeo
+  (320$\times$240$\times$2 = 150\,KB usados) com temporização determinística
+  --- e o subsistema de vídeo funciona mesmo com a CPU parada.
+
+  \item \textbf{Um único domínio de clock.} Pixel clock por
+  \emph{clock-enable} (2 ciclos de 50\,MHz por pixel) em vez de um clock de
+  25\,MHz separado: sem CDC, sem FIFOs assíncronas.
+
+  \item \textbf{Slots de 20\,ns na SRAM.} O período do pixel comporta
+  exatamente uma escrita da CPU e uma leitura do VGA na SRAM de 10\,ns;
+  o VGA nunca perde a busca (sem \emph{tearing} estrutural), e a CPU tem
+  25\,M escritas/s garantidas.
+
+  \item \textbf{Pulso seguro de \texttt{WE\_N}.} Escrita na SRAM assíncrona
+  apenas na segunda metade do slot, com endereço estável (evita corrupção de
+  células vizinhas, a ``neve'').
+
+  \item \textbf{Endianness fim-a-fim.} Convenção little-endian única nas três
+  camadas (cliente, firmware, hardware), validável no PC com
+  \texttt{encrypt\_image.py --preview} e na placa com a chave nula.
+
+  \item \textbf{Endereços-base travados no Qsys.} O
+  \reg{pixel\_writer\_0} foi adicionado em \texttt{0x0180\,9060} sem
+  \emph{Auto-Assign}, preservando as bases existentes e o BSP.
+
+  \item \textbf{Buffers estáticos no firmware.} O buffer de imagem da rota de
+  echo (150\,KB) e o buffer de resposta ficam em \texttt{.bss} (SDRAM), nunca
+  na pilha das threads (4\,KB cada).
+
+  \item \textbf{Limitação conhecida.} O projeto não possui arquivo
+  \texttt{.sdc} (restrições de timing); o design é tolerante por rodar a
+  50\,MHz em um único domínio, mas a adição de restrições formais fica como
+  melhoria.
+\end{itemize}
+
+% =====================================================================
+\section{Testes e validação}
+% =====================================================================
+
+A estratégia foi validar cada estágio do pipeline isoladamente, de trás para
+frente:
+
+\begin{enumerate}
+  \item \textbf{VGA (barras de cores)} --- validado fisicamente na placa em
+  10/06/2026: barras verticais estáveis em 640$\times$480@60, com
+  \texttt{SW0} alternando padrão/framebuffer e LEDs de heartbeat/sync.
+  \item \textbf{Caminho SRAM$\to$VGA} --- o \reg{fb\_test\_writer} preenche o
+  padrão de teste a cada reset; a imagem estável (sem ``neve'') valida o
+  árbitro e o pulso de \texttt{WE\_N}.
+  \item \textbf{\reg{user\_HW}} --- testbench dedicado
+  (\texttt{user\_hw\_tb.vhd}) simulando escrita de chave/dado e leitura do
+  resultado.
+  \item \textbf{Cadeia de cifragem sem a placa} ---
+  \texttt{encrypt\_image.py --preview} cifra e decifra no PC, conferindo o
+  \emph{round-trip} de endianness.
+  \item \textbf{Servidor + XOR sem VGA} --- rota \texttt{/decrypt\_echo}
+  devolve a imagem descriptografada ao PC, onde é conferida com
+  \texttt{--render}.
+  \item \textbf{Fim-a-fim} --- validado na placa em 07/07/2026:
+  \texttt{POST /decrypt} com a chave correta exibiu a imagem no monitor
+  (envio via \texttt{encrypt\_image.py} + \texttt{curl}, IP estático, cabo
+  direto PC--placa).
+\end{enumerate}
+
+\textbf{Estado atual}: hardware de vídeo, hardware XOR e o fluxo completo de
+rede validados na placa. Observação prática: o DM9000A precisa do cabo
+conectado para negociar o \emph{link} Ethernet --- sem link no boot o log
+mostra \texttt{link=0}, e a comunicação só funciona após a negociação. O
+cliente HTML de envio pelo navegador (arquivo \texttt{code/index.html}) ainda
+é o legado do Lab~7; o caminho de envio suportado é o script
+\texttt{encrypt\_image.py} + \texttt{curl}.
+
+% =====================================================================
+\section{Reconstrução do projeto}
+% =====================================================================
+
+O procedimento completo de reconstrução (ferramentas, ordem de geração
+Qsys $\rightarrow$ Quartus $\rightarrow$ BSP $\rightarrow$ aplicativo,
+programação da placa e teste) está descrito no arquivo \texttt{README.TXT} na
+raiz do repositório, junto com o mapa comentado de todos os arquivos. Em
+resumo:
+
+\begin{enumerate}
+  \item Quartus II 13.0 SP1: abrir \texttt{code/nios\_system.qsys} no Qsys e
+  gerar o HDL (VHDL); compilar \texttt{code/image\_decrypt.qpf}
+  ($\to$ \texttt{output\_files/image\_decrypt.sof}); programar a DE2 via
+  USB-Blaster.
+  \item Nios~II Command Shell: gerar o BSP (\texttt{nios2-bsp ucosii} ---
+  flags exatas no \texttt{README.TXT}), \texttt{make} no BSP e no aplicativo
+  \texttt{lab7\_sw}; \texttt{nios2-download -g lab7\_sw.elf} e
+  \texttt{nios2-terminal}.
+  \item PC: configurar IP na sub-rede \texttt{192.168.50.0/24}, cifrar uma
+  imagem com \texttt{encrypt\_image.py} (em \texttt{code/tools/}) e enviar:
+\end{enumerate}
+
+\begin{lstlisting}[caption={Cifragem e envio da imagem.}]
+python3 encrypt_image.py foto.jpg DEADBEEF cifrada.bin
+curl -X POST --data-binary @cifrada.bin \
+     -H "X-Key: DEADBEEF" http://192.168.50.50/decrypt
+\end{lstlisting}
+
+Resultado esperado: resposta \texttt{200 OK} e a imagem exibida no monitor
+VGA conectado à placa.
+
+\vspace{1em}
+\noindent Repositório completo:
+\url{https://github.com/apenasetore/fpga-image-decrypt}
+
+\end{document}

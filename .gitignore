@@ -1,0 +1,13 @@
+# Manual da placa (5 MB; disponivel no site da Terasic - nao versionar)
+DE2_User_Manual.pdf
+
+# LaTeX - arquivos auxiliares de compilacao (os PDFs entregaveis SAO versionados)
+*.aux
+*.log
+*.nav
+*.out
+*.snm
+*.toc
+*.fls
+*.fdb_latexmk
+texput.log

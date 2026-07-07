@@ -1,0 +1,128 @@
+% =====================================================================
+% Apresentacao de status - Projeto Final ELEW33
+% Descriptografador de Imagens em FPGA (DE2 / Cyclone II)
+%
+% Build:  pdflatex apresentacao.tex   (rodar 2x)  ou  latexmk -pdf apresentacao.tex
+% =====================================================================
+\documentclass[aspectratio=169]{beamer}
+
+\usetheme{Madrid}
+\usecolortheme{seahorse}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{caption}[numbered]
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, fit, backgrounds, shadows}
+\usepackage{xcolor}
+
+% Cores de status
+\definecolor{okgreen}{RGB}{34,139,34}
+\definecolor{warnamber}{RGB}{204,136,0}
+\definecolor{nored}{RGB}{178,34,34}
+\newcommand{\ok}{\textcolor{okgreen}{\textbf{[OK]}}}
+\newcommand{\wip}{\textcolor{warnamber}{\textbf{[parcial]}}}
+\newcommand{\todo}{\textcolor{nored}{\textbf{[falta]}}}
+
+% ---------------------------------------------------------------------
+\title[Descriptografador de Imagens em FPGA]{Descriptografador de Imagens em FPGA}
+\subtitle{Status do projeto final --- DE2 / Cyclone II}
+\author{Etore Maloso Tronconi \and Gabriel Harada}
+\institute[UTFPR]{ELEW33 --- Laboratório \\ UTFPR}
+\date{17 de junho de 2026}
+
+\begin{document}
+
+% ---------------------------------------------------------------------
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% ---------------------------------------------------------------------
+\begin{frame}{Roteiro}
+  \tableofcontents
+\end{frame}
+
+% =====================================================================
+\section{Objetivo}
+% =====================================================================
+\begin{frame}{Objetivo do projeto}
+  \begin{block}{Ideia}
+    Descriptografar uma imagem \textbf{em hardware} na FPGA e exibi-la em um
+    monitor VGA.
+  \end{block}
+  \begin{itemize}
+    \item O \textbf{PC (browser)} converte a imagem para RGB565 e a \textbf{cifra}
+          com XOR usando uma chave de 32 bits.
+    \item A imagem cifrada é enviada por \textbf{Ethernet} (\texttt{POST /decrypt})
+          para o servidor web rodando no \textbf{NIOS II}.
+    \item A placa \textbf{descriptografa} (XOR com a mesma chave) em hardware e
+          escreve os pixels no \textbf{framebuffer}.
+    \item O resultado aparece, em tempo real, no \textbf{monitor VGA}.
+  \end{itemize}
+  \vfill
+  \footnotesize Chave errada $\Rightarrow$ ruído colorido (demonstra a criptografia);
+  chave correta $\Rightarrow$ imagem nítida.
+\end{frame}
+
+% =====================================================================
+\section{Arquitetura}
+% =====================================================================
+\begin{frame}{Arquitetura do sistema}
+  \begin{center}
+  \begin{tikzpicture}[
+      font=\scriptsize, node distance=9mm,
+      ext/.style={draw=blue!55, thick, rounded corners, align=center,
+                  minimum height=10mm, minimum width=22mm, fill=blue!10, drop shadow},
+      hw/.style ={draw=okgreen!60, thick, rounded corners, align=center,
+                  minimum height=10mm, minimum width=22mm, fill=okgreen!16, drop shadow},
+      wip/.style={draw=warnamber!85, thick, rounded corners, align=center,
+                  minimum height=10mm, minimum width=22mm, fill=warnamber!20, drop shadow},
+      arr/.style ={-{Latex[length=2.4mm]}, very thick, draw=gray!65}
+    ]
+    % --- pipeline (cima, esquerda -> direita) ---
+    \node[ext] (browser) {Browser\\[1pt]\scriptsize RGB565 + cifra XOR};
+    \node[wip, right=11mm of browser] (nios) {NIOS II\\[1pt]\scriptsize \texttt{/decrypt}};
+    \node[hw, right=8mm of nios] (xor) {\texttt{user\_HW}\\[1pt]\scriptsize XOR 32 bits};
+    \node[hw, right=8mm of xor] (pw) {\texttt{pixel\_writer}\\[1pt]\scriptsize Avalon-MM};
+    % --- volta (baixo, direita -> esquerda) ---
+    \node[hw, below=11mm of pw] (sram) {SRAM 512\,KB\\[1pt]\scriptsize framebuffer};
+    \node[hw, left=8mm of sram] (vga) {\texttt{vga\_controller}\\[1pt]\scriptsize 640$\times$480@60};
+    \node[ext, left=11mm of vga] (mon) {Monitor\\[1pt]\scriptsize VGA};
+
+    \draw[arr] (browser) -- node[above]{\scriptsize Ethernet} (nios);
+    \draw[arr] (nios) -- (xor);
+    \draw[arr] (xor) -- (pw);
+    \draw[arr] (pw) -- (sram);
+    \draw[arr] (sram) -- (vga);
+    \draw[arr] (vga) -- node[above]{\scriptsize ADV7123} (mon);
+
+    % --- contorno da FPGA ---
+    \begin{scope}[on background layer]
+      \node[draw=okgreen!55, dashed, thick, rounded corners, inner sep=5mm,
+            fit=(nios)(xor)(pw)(sram)(vga),
+            label={[okgreen!65,font=\scriptsize\bfseries]above:FPGA --- DE2 / Cyclone II}] {};
+    \end{scope}
+  \end{tikzpicture}
+  \end{center}
+  \vfill
+  \footnotesize
+  \textcolor{okgreen}{\textbf{Verde}}: pronto. \quad
+  \textcolor{warnamber}{\textbf{Âmbar}}: em validação (rede). \quad
+  \textcolor{blue!60}{\textbf{Azul}}: PC --- cliente \texttt{index.html} a fazer.
+\end{frame}
+
+
+% ---------------------------------------------------------------------
+\begin{frame}
+  \vfill
+  \centering
+  {\Large \textbf{Obrigado!}}\\[3mm]
+  Perguntas?
+  \vfill
+\end{frame}
+
+\end{document}
