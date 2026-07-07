@@ -119,7 +119,7 @@ code/software/lab7_sw_bsp/.
      nios2-download -g lab7_sw.elf
      nios2-terminal          (em outro shell; mostra o IP e os logs)
 
-7) REDE (configuracao atual: IP ESTATICO)
+7) REDE (IP ESTATICO)
    - A placa usa 192.168.50.50/24 (USE_STATIC_IP=1 em web_server.h)
    - Conectar o cabo Ethernet direto no PC e configurar o PC com um
      IP fixo na mesma sub-rede, ex.: 192.168.50.10 / 255.255.255.0
@@ -136,15 +136,3 @@ code/software/lab7_sw_bsp/.
    - Teste sem monitor: rota /decrypt_echo devolve os 153600 bytes
      descriptografados (conferir com encrypt_image.py --render)
    - Teste de transporte puro: chave 00000000 (XOR identidade)
-
-=======================================================================
- EVOLUCOES PLANEJADAS (onde mudar)
-=======================================================================
-- Cifra mais complexa que XOR: reescrever o miolo de
-  code/ip/user_hw/user_hw.vhd (mantendo entidade e mapa de
-  registradores DATA_IN/KEY_IN/DATA_OUT/STATUS), ajustar
-  userhw_xor() em web_server.c (consultar o flag READY se o novo
-  algoritmo levar mais de 1 ciclo) e a transformacao equivalente em
-  tools/encrypt_image.py. Qsys/BSP/HTTP/video nao mudam.
-- DHCP com modem/roteador: USE_STATIC_IP 0 em
-  code/software/lab7_sw/web_server.h + recompilar a aplicacao.

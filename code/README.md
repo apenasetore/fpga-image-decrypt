@@ -147,7 +147,7 @@ Em outro terminal NIOS II Command Shell:
 nios2-terminal
 ```
 
-**Configuracao atual: IP estatico** (`USE_STATIC_IP 1` em `web_server.h`).
+**IP estatico** (`USE_STATIC_IP 1` em `web_server.h`).
 A placa usa `192.168.50.50/24`; conecte o cabo Ethernet direto no PC e
 configure o PC com IP fixo na mesma sub-rede (ex.: `192.168.50.10`,
 mascara `255.255.255.0`).

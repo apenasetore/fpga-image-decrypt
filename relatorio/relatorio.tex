@@ -71,67 +71,55 @@ Os pixels resultantes são gravados em um \emph{framebuffer} na SRAM da placa e
 exibidos continuamente por um controlador VGA escrito em VHDL. O fluxo
 completo é:
 
-\begin{center}
-\small
-\begin{tabular}{c}
-PC (cifra a imagem: RGB565 + XOR) \\
-$\downarrow$ \quad \texttt{POST /decrypt} + header \texttt{X-Key} (HTTP/TCP/IP) \\
-Ethernet DM9000A $\rightarrow$ NicheStack $\rightarrow$ Nios~II (thread RX) \\
-$\downarrow$ \quad palavras de 32 bits (IOWR/IORD, barramento Avalon) \\
-\reg{user\_HW} (XOR em hardware) $\rightarrow$ \reg{pixel\_writer} \\
-$\downarrow$ \quad handshake \texttt{fb\_we/fb\_ack} \\
-\reg{sram\_arbiter} $\leftrightarrow$ SRAM 512\,KB (framebuffer 320$\times$240 RGB565) \\
-$\downarrow$ \quad slot de leitura (25\,M pixels/s) \\
-\reg{vga\_controller} (640$\times$480@60, escala 2$\times$) $\rightarrow$ DAC ADV7123 $\rightarrow$ Monitor VGA
-\end{tabular}
-\end{center}
-
-A validação é visual e imediata: com a chave correta a imagem original aparece
-no monitor; com uma chave errada aparece ruído colorido. A arquitetura geral
-do sistema é mostrada na Figura~\ref{fig:arquitetura}.
 
 \begin{figure}[htb]
   \centering
+  \resizebox{\textwidth}{!}{%
   \begin{tikzpicture}[
       font=\small,
-      box/.style={draw, rounded corners=2pt, fill=blue!8, minimum height=9mm,
-                  minimum width=24mm, align=center},
+      box/.style={draw, rounded corners=2pt, fill=blue!8, minimum height=11mm,
+                  minimum width=27mm, align=center},
       hw/.style={box, fill=green!12},
       mem/.style={box, fill=orange!15},
+      ext/.style={box, fill=gray!12, minimum width=25mm},
       flow/.style={-{Stealth[length=2.5mm]}, thick},
-      node distance=7mm and 9mm
+      lbl/.style={font=\scriptsize, inner sep=1.5pt}
     ]
-    % linha de cima: PC -> rede -> CPU -> XOR
-    \node[box, fill=gray!12, text width=27mm] (pc)
-        {PC\\ \scriptsize encrypt\_image.py + curl};
-    \node[hw,  right=16mm of pc]      (enet) {DM9000A\\ \scriptsize Ethernet};
-    \node[box, right=of enet]         (nios) {Nios~II\\ \scriptsize uC/OS-II + NicheStack};
-    \node[hw,  right=of nios]         (xor)  {user\_HW\\ \scriptsize XOR 32 bits};
-    % linha de baixo: pixel_writer -> arbitro -> VGA -> monitor
-    \node[hw,  below=11mm of nios]    (pw)   {pixel\_writer};
-    \node[hw,  left=of pw]            (arb)  {sram\_arbiter};
-    \node[mem, below=of arb]          (sram) {SRAM 512\,KB\\ \scriptsize framebuffer 320$\times$240};
-    \node[hw,  left=of arb]           (vga)  {vga\_controller\\ \scriptsize 640$\times$480@60};
-    \node[box, fill=gray!12, left=16mm of vga, text width=22mm] (mon)
-        {Monitor VGA\\ \scriptsize DAC ADV7123};
+    % ---- dentro do FPGA: grade 3 colunas x 2 linhas + SRAM ----
+    \node[hw]                     (enet) {DM9000A\\ \scriptsize Ethernet};
+    \node[box, right=14mm of enet](nios) {Nios~II\\ \scriptsize uC/OS-II + NicheStack};
+    \node[hw,  right=14mm of nios](xor)  {user\_HW\\ \scriptsize XOR 32 bits};
 
-    \draw[flow] (pc)   -- node[above]{\scriptsize POST /decrypt} (enet);
+    \node[hw,  below=16mm of enet](vga)  {vga\_controller\\ \scriptsize 640$\times$480@60};
+    \node[hw,  below=16mm of nios](arb)  {sram\_arbiter\\ \scriptsize slots RD/WR};
+    \node[hw,  below=16mm of xor] (pw)   {pixel\_writer\\ \scriptsize Avalon-MM};
+
+    \node[mem, below=10mm of arb] (sram) {SRAM 512\,KB\\ \scriptsize framebuffer 320$\times$240};
+
+    % ---- fora do FPGA: coluna externa a esquerda ----
+    \node[ext, left=24mm of enet] (pc)  {PC\\ \scriptsize encrypt\_image.py\\ \scriptsize + curl};
+    \node[ext, left=24mm of vga]  (mon) {Monitor VGA\\ \scriptsize DAC ADV7123};
+
+    % ---- setas ----
+    \draw[flow] (pc)   -- node[lbl, above]{POST /decrypt} (enet);
     \draw[flow] (enet) -- (nios);
-    \draw[flow, transform canvas={yshift=1.5mm}]  (nios) -- node[above]{\scriptsize IOWR} (xor);
-    \draw[flow, transform canvas={yshift=-1.5mm}] (xor)  -- node[below]{\scriptsize IORD} (nios);
-    \draw[flow] (nios) -- node[right]{\scriptsize pixels} (pw);
-    \draw[flow] (pw)   -- node[above]{\scriptsize fb\_we/ack} (arb);
+    \draw[flow, transform canvas={yshift=2mm}]  (nios) -- node[lbl, above]{IOWR} (xor);
+    \draw[flow, transform canvas={yshift=-2mm}] (xor)  -- node[lbl, below]{IORD} (nios);
+    \draw[flow] (nios.south) -- ++(0,-6mm) -| node[lbl, above, pos=0.25]{pixels} (pw.north);
+    \draw[flow] (pw)   -- node[lbl, above]{fb\_we/ack} (arb);
     \draw[flow, {Stealth[length=2.5mm]}-{Stealth[length=2.5mm]}] (arb) -- (sram);
-    \draw[flow] (arb)  -- node[above]{\scriptsize pixel} (vga);
+    \draw[flow] (arb)  -- node[lbl, above]{pixel} (vga);
     \draw[flow] (vga)  -- (mon);
 
-    % contorno do FPGA
+    % ---- contorno do FPGA (so os modulos internos) ----
     \begin{scope}[on background layer]
-      \node[draw=black!50, dashed, rounded corners=3pt, inner sep=3mm,
-            fit=(enet)(nios)(xor)(pw)(arb)(vga)(sram),
-            label={[black!60]above right:FPGA (DE2)}] {};
+      \node[draw=black!50, dashed, rounded corners=3pt, inner sep=6mm,
+            fit=(enet)(nios)(xor)(vga)(arb)(pw)(sram)] (fpga) {};
     \end{scope}
-  \end{tikzpicture}
+    \node[black!60, font=\small\bfseries, anchor=south east, inner sep=2mm]
+        at (fpga.south east) {FPGA (DE2)};
+  \end{tikzpicture}%
+  }
   \caption{Arquitetura do sistema: PC, rede, sistema Nios~II (Qsys) e
   subsistema de vídeo em VHDL. O framebuffer fica na SRAM dedicada, fora do
   caminho da SDRAM de código/dados.}
@@ -161,12 +149,7 @@ O projeto foi construído de forma incremental sobre dois trabalhos anteriores:
   NicheStack da Altera.
 \end{itemize}
 
-O que é \textbf{original deste projeto}: o componente \reg{user\_HW} (XOR), o
-componente Qsys \reg{pixel\_writer}, todo o subsistema de vídeo em VHDL
-(\reg{vga\_controller}, \reg{sram\_arbiter}, \reg{fb\_test\_writer} --- os IP
-cores de vídeo do University Program \emph{não} foram usados), as rotas HTTP
-\texttt{/decrypt} e \texttt{/decrypt\_echo} com recepção em \emph{streaming},
-e a ferramenta de cifragem \texttt{tools/encrypt\_image.py}.
+
 
 % =====================================================================
 \section{Arquitetura do sistema}
@@ -461,8 +444,8 @@ torna o laço de escrita autossincronizado.
 \label{sec:cripto}
 % =====================================================================
 
-\textbf{Estado atual: XOR de 32 bits com chave fixa.} A imagem é tratada como
-uma sequência de 38\,400 palavras de 32 bits (2 pixels RGB565 por palavra);
+A criptografia é um \textbf{XOR de 32 bits com chave fixa}. A imagem é tratada
+como uma sequência de 38\,400 palavras de 32 bits (2 pixels RGB565 por palavra);
 cada palavra é combinada com a chave $K$ por
 $\mathit{plain} = \mathit{cipher} \oplus K$. Como o XOR é simétrico, a mesma
 rotina cifra (no PC) e decifra (no FPGA). Equivalentemente, no nível de bytes
@@ -479,54 +462,17 @@ camadas usam a mesma convenção, e a ferramenta
 permite validar a cadeia completa no PC, sem a placa. A chave
 \texttt{00000000} (XOR identidade) serve de teste de transporte puro.
 
-\textbf{Nota de evolução (algoritmo mais complexo).} A interface do
-\reg{user\_HW} foi desenhada como um contrato genérico de coprocessador:
-escreve-se \reg{KEY\_IN} e \reg{DATA\_IN}, lê-se \reg{DATA\_OUT}, e o flag
-READY no \reg{STATUS} indica resultado disponível. Para substituir o XOR por
-uma cifra mais complexa (por exemplo, várias rodadas de permutação/substituição
-ou um \emph{stream cipher}), basta:
-\begin{enumerate}
-  \item reescrever o miolo de \texttt{user\_hw.vhd} (mantendo entidade e mapa
-  de registradores); se o novo algoritmo levar $N>1$ ciclos, o software passa
-  a consultar o READY antes de ler \reg{DATA\_OUT} --- a rotina
-  \texttt{userhw\_xor()} em \texttt{web\_server.c} é o único ponto a alterar;
-  \item atualizar a cifragem correspondente em
-  \texttt{tools/encrypt\_image.py} (função única de transformação).
-\end{enumerate}
-Nada mais muda: Qsys, BSP, protocolo HTTP, pixel\_writer e vídeo permanecem
-intactos.
-
 % =====================================================================
 \section{Configuração de rede}
 \label{sec:rede}
 % =====================================================================
 
-\textbf{Estado atual: IP estático.} Em \texttt{web\_server.h},
-\texttt{USE\_STATIC\_IP = 1} fixa o endereço da placa em
+Em \texttt{web\_server.h}, \texttt{USE\_STATIC\_IP = 1} fixa o endereço da placa em
 \texttt{192.168.50.50/24} (gateway \texttt{192.168.50.1}). Essa configuração
 permite testar com um cabo Ethernet direto entre PC e placa (o PC configura,
 por exemplo, \texttt{192.168.50.10/24}), sem depender de infraestrutura.
 O endereço MAC é gerado em tempo de execução com o OUI da Altera
 (\texttt{00:07:ED}) em \texttt{network\_utilities.c}.
-
-\textbf{Nota de evolução (DHCP com modem/roteador).} O suporte a DHCP já está
-presente: a NicheStack inclui o cliente DHCP e
-\texttt{network\_utilities.c} o utiliza sempre que
-\texttt{USE\_STATIC\_IP = 0}. A migração planejada --- conectar a placa a um
-modem/roteador com servidor DHCP ativo --- consiste em:
-\begin{enumerate}
-  \item definir \texttt{USE\_STATIC\_IP 0} em \texttt{web\_server.h} e
-  recompilar o aplicativo (\texttt{make} em \texttt{software/lab7\_sw});
-  \item conectar a placa ao roteador; o IP concedido é impresso no
-  \texttt{nios2-terminal} na inicialização (a \texttt{WSInitialTask} já
-  imprime o endereço obtido);
-  \item usar esse IP nos comandos \texttt{curl}/cliente.
-\end{enumerate}
-Nenhuma alteração de hardware ou de BSP é necessária. Um cuidado prático
-observado nos testes: o DM9000A precisa de tempo para negociar o \emph{link}
-Ethernet antes de o cliente DHCP transmitir o \emph{discover}; a
-inicialização deve aguardar o link ficar ativo (bit de status do PHY) antes de
-liberar a pilha, sob pena de o DHCP esgotar as tentativas sem resposta.
 
 % =====================================================================
 \section{Detalhes de implementação}
@@ -599,12 +545,8 @@ frente:
   direto PC--placa).
 \end{enumerate}
 
-\textbf{Estado atual}: hardware de vídeo, hardware XOR e o fluxo completo de
-rede validados na placa. Observação prática: o DM9000A precisa do cabo
-conectado para negociar o \emph{link} Ethernet --- sem link no boot o log
-mostra \texttt{link=0}, e a comunicação só funciona após a negociação. O
-cliente HTML de envio pelo navegador (arquivo \texttt{code/index.html}) ainda
-é o legado do Lab~7; o caminho de envio suportado é o script
+O cliente HTML de envio pelo navegador (arquivo \texttt{code/index.html}) é o
+legado do Lab~7; o caminho de envio suportado é o script
 \texttt{encrypt\_image.py} + \texttt{curl}.
 
 % =====================================================================
