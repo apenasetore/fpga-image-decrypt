@@ -467,10 +467,21 @@ permite validar a cadeia completa no PC, sem a placa. A chave
 \label{sec:rede}
 % =====================================================================
 
-Em \texttt{web\_server.h}, \texttt{USE\_STATIC\_IP = 1} fixa o endereço da placa em
-\texttt{192.168.50.50/24} (gateway \texttt{192.168.50.1}). Essa configuração
-permite testar com um cabo Ethernet direto entre PC e placa (o PC configura,
-por exemplo, \texttt{192.168.50.10/24}), sem depender de infraestrutura.
+A placa obtém o endereço IP automaticamente via \textbf{DHCP}, usando o
+cliente DHCP da própria NicheStack (habilitado no BSP e selecionado por
+\texttt{USE\_STATIC\_IP = 0} em \texttt{web\_server.h}). Na inicialização, a
+placa envia um \texttt{DISCOVER} em \emph{broadcast}, o servidor DHCP da rede
+local (tipicamente o roteador/modem) responde com \texttt{OFFER}, e a
+negociação \texttt{REQUEST}/\texttt{ACK} entrega IP, máscara e gateway em
+regime de concessão (\emph{lease}). O endereço concedido é impresso no
+\texttt{nios2-terminal}, e é para ele que o cliente aponta o
+\texttt{POST /decrypt}. Isso torna o sistema \emph{plug-and-play} em qualquer
+rede local, sem configuração manual.
+
+Como alternativa de bancada (cabo Ethernet direto entre PC e placa, onde não
+há servidor DHCP), \texttt{USE\_STATIC\_IP = 1} fixa o endereço em
+\texttt{192.168.50.50/24} (gateway \texttt{192.168.50.1}), com o PC
+configurado na mesma sub-rede (por exemplo, \texttt{192.168.50.10/24}).
 O endereço MAC é gerado em tempo de execução com o OUI da Altera
 (\texttt{00:07:ED}) em \texttt{network\_utilities.c}.
 
@@ -541,8 +552,7 @@ frente:
   \texttt{--render}.
   \item \textbf{Fim-a-fim} --- validado na placa em 07/07/2026:
   \texttt{POST /decrypt} com a chave correta exibiu a imagem no monitor
-  (envio via \texttt{encrypt\_image.py} + \texttt{curl}, IP estático, cabo
-  direto PC--placa).
+  (envio via \texttt{encrypt\_image.py} + \texttt{curl} para o IP da placa).
 \end{enumerate}
 
 O cliente HTML de envio pelo navegador (arquivo \texttt{code/index.html}) é o
@@ -568,14 +578,15 @@ resumo:
   flags exatas no \texttt{README.TXT}), \texttt{make} no BSP e no aplicativo
   \texttt{lab7\_sw}; \texttt{nios2-download -g lab7\_sw.elf} e
   \texttt{nios2-terminal}.
-  \item PC: configurar IP na sub-rede \texttt{192.168.50.0/24}, cifrar uma
-  imagem com \texttt{encrypt\_image.py} (em \texttt{code/tools/}) e enviar:
+  \item Rede: conectar placa e PC à mesma rede local; a placa obtém o IP
+  via DHCP e o imprime no \texttt{nios2-terminal}. Cifrar uma imagem com
+  \texttt{encrypt\_image.py} (em \texttt{code/tools/}) e enviar para esse IP:
 \end{enumerate}
 
 \begin{lstlisting}[caption={Cifragem e envio da imagem.}]
 python3 encrypt_image.py foto.jpg DEADBEEF cifrada.bin
 curl -X POST --data-binary @cifrada.bin \
-     -H "X-Key: DEADBEEF" http://192.168.50.50/decrypt
+     -H "X-Key: DEADBEEF" http://<IP_DA_PLACA>/decrypt
 \end{lstlisting}
 
 Resultado esperado: resposta \texttt{200 OK} e a imagem exibida no monitor

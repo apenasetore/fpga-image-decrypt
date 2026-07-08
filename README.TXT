@@ -21,9 +21,6 @@ pixels sao gravados via pixel_writer no framebuffer em SRAM, exibido
 continuamente por um controlador VGA em VHDL (640x480@60, escala 2x).
 Chave correta -> imagem no monitor; chave errada -> ruido colorido.
 
-O relatorio completo esta em relatorio/relatorio.pdf (fonte .tex na
-mesma pasta; compilar com "pdflatex relatorio.tex", 2 passes).
-
 =======================================================================
  MAPA DE ARQUIVOS
 =======================================================================
@@ -57,7 +54,7 @@ code/  (projeto Quartus + Qsys + software):
   vga/fb_test_writer.vhd - preenche padrao de teste no boot
   software/lab7_sw/      - aplicacao Nios II:
       web_server.c/.h        servidor HTTP (threads RX/TX, /decrypt)
-      network_utilities.c    MAC/IP (IP estatico ou DHCP)
+      network_utilities.c    MAC + IP via DHCP (ou IP estatico)
       dm9000a.c/.h           driver do chip Ethernet DM9000A
   software/lab7_sw_bsp/  - BSP gerado (HAL + uC/OS-II + NicheStack)
   tools/encrypt_image.py - cifra/decifra imagens (Python 3 + Pillow)
@@ -119,19 +116,21 @@ code/software/lab7_sw_bsp/.
      nios2-download -g lab7_sw.elf
      nios2-terminal          (em outro shell; mostra o IP e os logs)
 
-7) REDE (IP ESTATICO)
-   - A placa usa 192.168.50.50/24 (USE_STATIC_IP=1 em web_server.h)
-   - Conectar o cabo Ethernet direto no PC e configurar o PC com um
-     IP fixo na mesma sub-rede, ex.: 192.168.50.10 / 255.255.255.0
-   - Alternativa DHCP: definir USE_STATIC_IP 0 em web_server.h,
-     recompilar (passo 5) e conectar a placa num roteador/modem com
-     DHCP; o IP concedido aparece no nios2-terminal
+7) REDE (DHCP)
+   - A placa obtem IP, mascara e gateway automaticamente via DHCP
+     (USE_STATIC_IP=0 em web_server.h): conectar o cabo Ethernet num
+     roteador/modem com servidor DHCP; o IP concedido aparece no
+     nios2-terminal
+   - Alternativa IP estatico: definir USE_STATIC_IP 1 em web_server.h
+     (placa fixa em 192.168.50.50/24), recompilar (passo 5) e ligar o
+     cabo direto no PC com IP na mesma sub-rede, ex.: 192.168.50.10
 
 8) ENVIAR UMA IMAGEM
      cd code/tools
      python3 encrypt_image.py foto.jpg DEADBEEF cifrada.bin --preview check.png
      curl -X POST --data-binary @cifrada.bin -H "X-Key: DEADBEEF" \
-          http://192.168.50.50/decrypt
+          http://<IP_DA_PLACA>/decrypt
+   (<IP_DA_PLACA> = IP concedido pelo DHCP, mostrado no nios2-terminal)
    - Resposta esperada: 200 OK ("OK") e a imagem no monitor VGA
    - Teste sem monitor: rota /decrypt_echo devolve os 153600 bytes
      descriptografados (conferir com encrypt_image.py --render)
